@@ -32,7 +32,19 @@ DirectoryIndex index.html
 
   # La verificación de certificados siempre con su .html
   RewriteRule ^verifica-tu-certificado/?$ /verifica-tu-certificado.html [R=301,L]
+
+  # Copias de seguridad, cerrojos y temporales que dejan los scripts. El plugin
+  # de certificados escribe certificados.json.bak y .lock en cada guardado, y
+  # estaban públicos: /assets/data/certificados.json.bak devolvía 200 con los
+  # nombres y DNI de todas las fichas. Se responde 404 y no 403 para no
+  # confirmar que el archivo existe.
+  RewriteRule \.(bak|old|orig|save|swp|tmp|lock)$ - [R=404,L]
 </IfModule>
+
+# El hosting listaba los directorios sin índice: /certificados/ publicaba los
+# 87 PDF (nombre y DNI de cada alumno) y /tools/ los scripts del deploy. Cada
+# carpeta pública tiene su index.html, así que el listado no hace falta.
+Options -Indexes
 
 # TODO el HTML, JS y CSS, y la base de certificados, NO se cachean a largo
 # plazo: LiteSpeed los sirve con max-age=604800 por defecto, y una copia
