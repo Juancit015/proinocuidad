@@ -188,10 +188,10 @@ function json_error(int $status, string $msg): void {
     exit;
 }
 
-/** Mes en español (uso peruano como en la plantilla: Setiembre). */
+/** Mes en español (uso peruano: setiembre, en minúscula como el resto). */
 function mes_es(string $n): string {
     $meses = array(1 => 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
-                   'julio', 'agosto', 'Setiembre', 'octubre', 'noviembre', 'diciembre');
+                   'julio', 'agosto', 'setiembre', 'octubre', 'noviembre', 'diciembre');
     $i = (int)$n;
     // Sin la guarda, un mes fuera de rango devolvía un warning y null dentro
     // del párrafo del certificado.
@@ -212,31 +212,6 @@ function rango_fechas(string $ini, string $fin): string {
         return sprintf('%d al %d de %s del %d', $a['g'], $b['g'], mes_es($a['m']), $a['y']);
     }
     return sprintf('%d de %s al %d de %s del %d', $a['g'], mes_es($a['m']), $b['g'], mes_es($b['m']), $b['y']);
-}
-
-/**
- * Un mes antes de $ts, con el día recortado al último del mes destino.
- *
- * El período del certificado se imprime en el párrafo de la página 1 junto a
- * las horas académicas: con una semana, un diplomado de 384 horas quedaba en
- * 48 h por día. Ahora el período es de un mes.
- *
- * No vale strtotime('-1 month'): desborda. El 31 de marzo menos un mes da el
- * 3 de marzo (porque el 31 de febrero se normaliza), y el período saldría con
- * 28 días y un mes equivocado. Aquí el 31 de marzo va al 28 de febrero.
- */
-function un_mes_antes(int $ts): int {
-    $y = (int)date('Y', $ts);
-    $m = (int)date('n', $ts);
-    $d = (int)date('j', $ts);
-    $mAnt = $m - 1;
-    $yAnt = $y;
-    if ($mAnt < 1) {
-        $mAnt = 12;
-        $yAnt--;
-    }
-    $ultimo = (int)date('t', mktime(12, 0, 0, $mAnt, 1, $yAnt));
-    return mktime(12, 0, 0, $mAnt, min($d, $ultimo), $yAnt);
 }
 
 /**
@@ -378,9 +353,12 @@ if ($pIni !== '' && (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $pIni)
     json_error(400, 'La fecha de inicio es invalida (formato AAAA-MM-DD).');
 }
 
+// Período por defecto: 45 días antes de la fecha de emisión. Con una semana,
+// el diplomado de 384 horas académicas quedaba en 48 h por día; 45 días lo
+// deja en 8,5 h diarias y sirve igual para los cursos de 40 h.
 $tsFin = mktime(12, 0, 0, (int)substr($pFecha, 5, 2), (int)substr($pFecha, 8, 2), (int)substr($pFecha, 0, 4));
 $tsIni = ($pIni === '')
-    ? un_mes_antes($tsFin)
+    ? strtotime('-45 days', $tsFin)
     : mktime(12, 0, 0, (int)substr($pIni, 5, 2), (int)substr($pIni, 8, 2), (int)substr($pIni, 0, 4));
 $fechaIni = date('Y-m-d', $tsIni);
 
