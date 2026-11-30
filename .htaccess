@@ -30,6 +30,19 @@ DirectoryIndex index.html
   RewriteRule ^portfolio/?$ /cursos/ [R=301,L]
   RewriteRule ^login/?$ /aula/login/ [R=301,L]
 
+  # Las dos páginas del WordPress que faltaban. Eran "Inicio" y "Recursos";
+  # el informe de indexación las tenía como 404 con enlaces apuntando ahí.
+  RewriteRule ^about/?$ / [R=301,L]
+  RewriteRule ^pricing/?$ /inocuidad-alimentaria/ [R=301,L]
+
+  # Restos del WordPress que el hosting NO deja en 404: /wp-login.php y
+  # /wp-admin/ responden 200 con una página "Checking your browser", así que
+  # Google las rastrea, no las puede indexar y gasta presupuesto de rastreo
+  # en ellas. Se cierran aquí para que las vea como 404 y las purgue.
+  RewriteRule ^(wp-admin|wp-includes|wp-content|wp-json)(/|$) - [R=404,L]
+  RewriteRule ^(wp-login|xmlrpc)\.php$ - [R=404,L]
+  RewriteRule ^(comments/)?feed(/|$) - [R=404,L]
+
   # La verificación de certificados siempre con su .html
   RewriteRule ^verifica-tu-certificado/?$ /verifica-tu-certificado.html [R=301,L]
 
@@ -59,5 +72,13 @@ Options -Indexes
   </FilesMatch>
   <FilesMatch "certificados\.json$">
     Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+
+  # El archivo de verificación de Google es texto plano y no tiene canonical:
+  # en el informe figuraba como "duplicada sin versión canónica". El noindex
+  # va por cabecera para no tocar el archivo, que Google lee para verificar
+  # la propiedad.
+  <FilesMatch "^google[0-9a-f]+\.html$">
+    Header set X-Robots-Tag "noindex"
   </FilesMatch>
 </IfModule>

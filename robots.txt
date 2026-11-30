@@ -2,4 +2,12 @@ User-agent: *
 Allow: /
 Disallow: /aula/
 
+# Restos del WordPress que se borró en 2026-10-25. /wp-login.php y /wp-admin/
+# no se pueden cerrar desde .htaccess: el hosting los intercepta antes con una
+# página 200 de "Checking your browser", así que Google las rastreaba sin poder
+# indexarlas. Con el Disallow dejan de consumir rastreo y desaparecen solas.
+Disallow: /wp-admin/
+Disallow: /wp-login.php
+Disallow: /xmlrpc.php
+
 Sitemap: https://proinocuidad.com/sitemap.xml
