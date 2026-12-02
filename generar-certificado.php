@@ -6,6 +6,16 @@
  * (parametro legacy `nota` aceptado e ignorado; ya no se imprime en el certificado)
  * Responde con redirect a certificados/<codigo>.pdf.
  *
+ * EMISIÓN INDIVIDUAL (agente, sin matrícula ni curso): los mismos parámetros
+ * más `clave` (secreto fuera del docroot) y, opcionalmente, el sílabo en la
+ * propia petición: `modulo1..6` + `contenido1..6` y `tipo`. Con clave válida
+ * el programa no tiene que estar en $PROGRAMAS, `codigo` es opcional (se
+ * calcula el correlativo bajo el lock; `sufijo` elige la serie del curso), la
+ * ficha se registra en assets/data/certificados.json (queda verificable por
+ * código, DNI y nombre) y la respuesta es JSON 200 en vez del redirect. Sin
+ * clave el endpoint se comporta exactamente como antes: los módulos se
+ * ignoran y no se escribe ninguna ficha.
+ *
  * Pipeline (PHP puro; el server no tiene pdftk/qpdf/gs ni python útil):
  *   1) TCPDF+FPDI (alias `pdf`) importan las 2 o 3 páginas de la plantilla editable:
  *      el contenido llega SIN los campos AcroForm (FPDI no arrastra anotaciones),
@@ -305,6 +315,235 @@ function max_strlen_linea(TCPDF $pdf, array $lineas): float {
 }
 
 /* ------------------------------------------------------------------ */
+/* Fichas de verificación (solo emisión individual con clave)          */
+/* ------------------------------------------------------------------ */
+
+/** Parámetro de texto con tope de longitud (los del sílabo no están en $limites). */
+function texto_param(string $k, int $max): string {
+    if (!isset($_GET[$k])) { return ''; }
+    if (!is_string($_GET[$k])) { json_error(400, 'Parametro invalido: ' . $k . '.'); }
+    $v = trim($_GET[$k]);
+    if (mb_strlen($v) > $max) { json_error(400, 'Parametro demasiado largo: ' . $k . '.'); }
+    return $v;
+}
+
+/**
+ * Sílabo enviado en la petición (solo con clave válida).
+ *
+ * Devuelve null si no hay módulos, para que siga mandando la tabla
+ * $PROGRAMAS. Sin huecos: la plantilla imprime las filas de forma consecutiva
+ * y un módulo 1 + módulo 3 dejaría la segunda casilla vacía.
+ */
+function silabo_de_parametros(): ?array {
+    $s = array('coincide' => array());
+    for ($i = 1; $i <= 6; $i++) {
+        $m = texto_param('modulo' . $i, 120);
+        $c = texto_param('contenido' . $i, 1500);
+        if ($m === '' && $c === '') { continue; }
+        if ($m === '' || $c === '') {
+            json_error(400, 'El modulo' . $i . ' necesita modulo y contenido.');
+        }
+        if ($i > 1 && !isset($s['modulo' . ($i - 1)])) {
+            json_error(400, 'Los modulos tienen que ir sin huecos: falta modulo' . ($i - 1) . '.');
+        }
+        $s['modulo' . $i] = $m;
+        $s['contenido' . $i] = $c;
+    }
+    if (!isset($s['modulo1'])) { return null; }
+
+    $tipo = texto_param('tipo', 40);
+    if ($tipo !== '') {
+        if (!in_array($tipo, array('CURSO ESPECIALIZADO', 'DIPLOMADO ESPECIALIZADO'), true)) {
+            json_error(400, 'El tipo solo puede ser CURSO ESPECIALIZADO o DIPLOMADO ESPECIALIZADO.');
+        }
+        $s['tipo'] = $tipo;
+    }
+    return $s;
+}
+
+/** Nombre normalizado igual que la página de verificación y classes/fichas.php. */
+function nombre_normalizado(string $s): string {
+    $s = mb_strtolower(trim($s), 'UTF-8');
+    $s = strtr($s, array(
+        'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u',
+        'ü' => 'u', 'ñ' => 'n', 'à' => 'a', 'è' => 'e', 'ì' => 'i',
+        'ò' => 'o', 'ù' => 'u', 'â' => 'a', 'ê' => 'e', 'ô' => 'o',
+    ));
+    $s = preg_replace('/[\x{0300}-\x{036f}]/u', '', $s);
+    return preg_replace('/\s+/u', ' ', $s);
+}
+
+/** Sufijo de curso del código (NNN-AAAA-MM-INI-SUFIJO → SUFIJO). */
+function sufijo_codigo(string $codigo): string {
+    return preg_match('/-([^-]+)$/', $codigo, $m) ? $m[1] : '';
+}
+
+/** Iniciales del alumno para el código: nombre + dos apellidos, máximo 3. */
+function iniciales_de(string $nombre): string {
+    // Partículas y conjunciones no aportan: "Luis de la Cruz" debe dar "LDC".
+    $particulas = array('de', 'del', 'la', 'las', 'los', 'y', 'e', 'da', 'das', 'do', 'dos');
+    $palabras = array_values(array_filter(preg_split('/\s+/u', trim($nombre)), function ($p) use ($particulas) {
+        return $p !== '' && !in_array(mb_strtolower($p), $particulas, true);
+    }));
+    if (!$palabras) { return 'XX'; }
+    $ini = mb_substr($palabras[0], 0, 1);
+    foreach (array_slice($palabras, -2) as $p) {
+        $ini .= mb_substr($p, 0, 1);
+    }
+    return mb_strtoupper(mb_substr($ini, 0, 3));
+}
+
+/**
+ * Código para la emisión individual: NNN-AAAA-MM-INI-SUFIJO, con el mismo
+ * correlativo global que usa el plugin (fichas + PDFs en disco).
+ *
+ * Sin sufijo explícito se toma el de una ficha del mismo programa, para que
+ * una emisión individual caiga en la serie del curso y no en una inventada.
+ * Se llama con el lock del directorio de salida ya tomado.
+ */
+function codigo_nuevo(string $rutaFichas, string $dirPdf, string $nombre, string $programa,
+                       string $fecha, string $sufijo): string {
+    $fichas = fichas_leer($rutaFichas);
+    if ($sufijo === '') {
+        foreach (array_reverse($fichas) as $f) {
+            if (($f['programa'] ?? '') === $programa) {
+                $sufijo = sufijo_codigo((string)($f['codigo'] ?? ''));
+                if ($sufijo !== '') { break; }
+            }
+        }
+    }
+    if ($sufijo === '') {
+        json_error(422, 'Falta el sufijo del curso: envia sufijo (2 a 10 letras, por ejemplo CAIH).');
+    }
+    $max = 0;
+    foreach ($fichas as $f) {
+        if (preg_match('/^(\d{3,4})-/u', (string)($f['codigo'] ?? ''), $m)) {
+            $max = max($max, (int)$m[1]);
+        }
+    }
+    foreach (glob($dirPdf . '/*.pdf') ?: array() as $pdf) {
+        if (preg_match('/^(\d{3,4})-/u', basename($pdf, '.pdf'), $m)) {
+            $max = max($max, (int)$m[1]);
+        }
+    }
+    return sprintf('%03d', $max + 1) . '-' . substr($fecha, 0, 7) . '-' . iniciales_de($nombre) . '-' . $sufijo;
+}
+
+/**
+ * Lee certificados.json en modo estricto: un archivo ilegible lanza en vez de
+ * devolver [], porque fichas_agregar() lo reescribiría con una sola ficha y
+ * borraría las demás.
+ */
+function fichas_leer(string $ruta): array {
+    if (!is_file($ruta)) { return array(); }
+    $crudo = @file_get_contents($ruta);
+    if ($crudo === false || $crudo === '') {
+        throw new RuntimeException('certificados.json vacio o ilegible');
+    }
+    $datos = json_decode($crudo, true);
+    if (!is_array($datos)) {
+        throw new RuntimeException('certificados.json no es JSON valido');
+    }
+    return $datos;
+}
+
+/**
+ * Ficha de esta persona para este programa, si ya existe. Misma regla que
+ * fichas::existe() del plugin: el nombre del programa puede estar redactado
+ * distinto entre la emisión del aula y la individual, así que además se
+ * compara el sufijo del código, que identifica el curso.
+ */
+function ficha_de_persona(array $fichas, string $nombreNorm, string $programa, string $sufijo): ?array {
+    $suf = strtoupper(trim($sufijo));
+    foreach ($fichas as $f) {
+        if (($f['nombre_normalizado'] ?? '') !== $nombreNorm) { continue; }
+        if (($f['programa'] ?? '') === $programa) { return $f; }
+        $codigo = strtoupper(preg_replace('/\s+/', '', (string)($f['codigo'] ?? '')));
+        if ($suf === '' || $codigo === '') { return $f; }
+        if (substr($codigo, -strlen('-' . $suf)) === '-' . $suf) { return $f; }
+        if (strpos($codigo, $suf . '-') === 0) { return $f; }
+    }
+    return null;
+}
+
+/**
+ * Añade una ficha con bloqueo y rename atómico (misma mecánica que el plugin:
+ * sin el lock, dos emisiones simultáneas se pisan y un JSON truncado deja la
+ * página de verificación vacía).
+ *
+ * @return string 'agregada' (alta nueva) | 'existente' (el código ya estaba)
+ */
+function fichas_agregar(string $ruta, array $ficha): string {
+    $dir = dirname($ruta);
+    if (!is_dir($dir) || !is_writable($dir)) {
+        throw new RuntimeException('directorio de fichas no escribible');
+    }
+    $lock = @fopen($ruta . '.lock', 'c');
+    if (!$lock) { throw new RuntimeException('no se pudo abrir el lock de fichas'); }
+    if (!flock($lock, LOCK_EX)) { fclose($lock); throw new RuntimeException('no se pudo bloquear el JSON'); }
+
+    try {
+        $datos = fichas_leer($ruta);
+        foreach ($datos as $f) {
+            if (($f['codigo'] ?? '') === $ficha['codigo']) { return 'existente'; }
+        }
+        // Duplicado de persona comprobado DENTRO del lock; el chequeo previo
+        // queda fuera y dos peticiones concurrentes podían pasar las dos.
+        $prev = ficha_de_persona($datos, $ficha['nombre_normalizado'], $ficha['programa'], sufijo_codigo($ficha['codigo']));
+        if ($prev !== null) {
+            throw new RuntimeException('duplicado:' . ($prev['codigo'] ?? ''));
+        }
+        if (is_file($ruta)) { @copy($ruta, $ruta . '.bak'); }
+
+        $datos[] = $ficha;
+        $json = json_encode($datos, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+        if ($json === false) { throw new RuntimeException('json_encode fallo'); }
+        $tmp = $ruta . '.tmp' . getmypid();
+        if (file_put_contents($tmp, $json . "\n") === false) {
+            throw new RuntimeException('no se pudo escribir el temporal');
+        }
+        if (!rename($tmp, $ruta)) {
+            @unlink($tmp);
+            throw new RuntimeException('rename fallo');
+        }
+        return 'agregada';
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+}
+
+/** Ficha en el orden de claves que usa el plugin (bytes idénticos al JSON). */
+function ficha_nueva(array $d): array {
+    return array(
+        'codigo'             => $d['codigo'],
+        'nombre'             => $d['nombre'],
+        'nombre_normalizado' => $d['nombre_normalizado'],
+        'dni_original'       => $d['dni_original'],
+        'dni_normalizado'    => $d['dni_normalizado'],
+        'programa'           => $d['programa'],
+        'fecha_inicio'       => $d['fecha_inicio'],
+        'fecha_termino'      => $d['fecha_termino'],
+        'horas'              => $d['horas'],
+        'estado'             => 'VÁLIDO',
+        'certificado_url'    => $d['base'] . '/certificados/' . $d['codigo'] . '.pdf',
+    );
+}
+
+/** Respuesta de la emisión individual: el agente puede leerla sin seguir el 302. */
+function respuesta_ficha(string $estado, string $codigo, string $base): void {
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(array(
+        'success'      => true,
+        'codigo'       => $codigo,
+        'pdf'          => $base . '/certificados/' . $codigo . '.pdf',
+        'ficha'        => $estado,
+        'verificacion' => $base . '/verifica-tu-certificado.html?codigo=' . rawurlencode($codigo),
+    ), JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+/* ------------------------------------------------------------------ */
 /* Parámetros y validación (guardas)                                   */
 /* ------------------------------------------------------------------ */
 
@@ -314,6 +553,7 @@ function max_strlen_linea(TCPDF $pdf, array $lineas): float {
 $limites = array(
     'nombre' => 120, 'programa' => 300, 'fecha' => 10, 'fecha_inicio' => 10,
     'horas' => 6, 'codigo' => 60, 'creditos' => 4, 'nota' => 6, 'lugar' => 80,
+    'dni' => 20,
 );
 $param = function (string $k, string $def = '') use ($limites): string {
     if (!isset($_GET[$k])) { return $def; }
@@ -334,14 +574,55 @@ $pIni      = $param('fecha_inicio');
 $pLugar    = $param('lugar', 'Trujillo');
 // $pNota (legacy): aceptado e ignorado; la nota ya no se imprime en el certificado.
 $pCred     = $param('creditos', '2');
+$pDni      = $param('dni');
 
-foreach (array('nombre' => $pNombre, 'programa' => $pPrograma, 'fecha' => $pFecha, 'horas' => $pHoras, 'codigo' => $pCodigo) as $k => $v) {
+// Emisión individual (agente) por clave. El secreto vive FUERA del docroot,
+// junto a las credenciales del formulario: si el archivo no existe, el modo
+// privilegiado queda apagado y el endpoint hace lo de siempre.
+$CLAVE_RUTA = '/home/guanbhctsy/datos-formularios/credenciales-certificados.php';
+$pClave = '';
+$claveOk = false;
+// La clave viaja mejor en la cabecera X-Clave que en la URL: los logs del
+// servidor guardan la query string entera.
+if (isset($_SERVER['HTTP_X_CLAVE']) && is_string($_SERVER['HTTP_X_CLAVE'])) {
+    $pClave = trim($_SERVER['HTTP_X_CLAVE']);
+}
+if (isset($_GET['clave'])) {
+    if (!is_string($_GET['clave']) || strlen($_GET['clave']) > 200) {
+        json_error(400, 'Parametro invalido: clave.');
+    }
+    $pClave = trim($_GET['clave']);
+}
+if (strlen($pClave) > 200) {
+    json_error(400, 'Parametro invalido: clave.');
+}
+if ($pClave !== '') {
+    $esperada = is_file($CLAVE_RUTA) ? @include $CLAVE_RUTA : '';
+    if (is_string($esperada) && $esperada !== '' && hash_equals($esperada, $pClave)) {
+        $claveOk = true;
+    } else {
+        // Sin datos personales en el log: interesa ver intentos de fuerza bruta.
+        error_log('[certificados] clave invalida desde ' . ($_SERVER['REMOTE_ADDR'] ?? '?'));
+        json_error(403, 'La clave no es valida.');
+    }
+}
+
+foreach (array('nombre' => $pNombre, 'programa' => $pPrograma, 'fecha' => $pFecha, 'horas' => $pHoras) as $k => $v) {
     if ($v === '') {
         json_error(400, 'Falta el parametro ' . $k . '.');
     }
 }
-if (!preg_match('/^[A-Za-z0-9_\-]{1,60}$/', $pCodigo)) {
+// Con clave el código es opcional: se calcula bajo el lock (correlativo +
+// iniciales + sufijo), así dos emisiones simultáneas no eligen el mismo.
+if ($pCodigo === '' && !$claveOk) {
+    json_error(400, 'Falta el parametro codigo.');
+}
+if ($pCodigo !== '' && !preg_match('/^[A-Za-z0-9_\-]{1,60}$/', $pCodigo)) {
     json_error(400, 'El codigo es invalido.');
+}
+$pSufijo = strtoupper(texto_param('sufijo', 10));
+if ($pSufijo !== '' && !preg_match('/^[A-Z0-9]{2,10}$/', $pSufijo)) {
+    json_error(400, 'El sufijo es invalido (2 a 10 letras o digitos).');
 }
 if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $pFecha) || !checkdate((int)substr($pFecha, 5, 2), (int)substr($pFecha, 8, 2), (int)substr($pFecha, 0, 4))) {
     json_error(400, 'La fecha es invalida (formato AAAA-MM-DD).');
@@ -365,18 +646,23 @@ $fechaIni = date('Y-m-d', $tsIni);
 // Mapa de programa: normalizar sin acentos en MAYUSCULAS y buscar un registro
 // cuyos tokens 'coincide' aparezcan todos en el nombre del programa.
 $norm = strtr(mb_strtoupper($pPrograma), array('Á' => 'A', 'É' => 'E', 'Í' => 'I', 'Ó' => 'O', 'Ú' => 'U', 'Ü' => 'U'));
-$silabo = null;
-foreach ($PROGRAMAS as $pr) {
-    $ok = true;
-    foreach ($pr['coincide'] as $tok) {
-        if (mb_strpos($norm, $tok) === false) { $ok = false; break; }
+$silabo = $claveOk ? silabo_de_parametros() : null;
+if ($silabo === null) {
+    foreach ($PROGRAMAS as $pr) {
+        $ok = true;
+        foreach ($pr['coincide'] as $tok) {
+            if (mb_strpos($norm, $tok) === false) { $ok = false; break; }
+        }
+        if ($ok) { $silabo = $pr; break; }
     }
-    if ($ok) { $silabo = $pr; break; }
 }
 if ($silabo === null) {
     // El sílabo (página 2) solo existe para programas configurados: sin config
-    // no se emite un certificado con un sílabo que no es el suyo.
-    json_error(422, 'El programa no tiene silabo configurado para el certificado.');
+    // no se emite un certificado con un sílabo que no es el suyo. En la emisión
+    // individual el sílabo puede venir en la petición (modulo1/contenido1...).
+    json_error(422, $claveOk
+        ? 'El programa no coincide con un silabo configurado: envia modulo1..6 y contenido1..6.'
+        : 'El programa no tiene silabo configurado para el certificado.');
 }
 
 $mesFin  = (int)substr($pFecha, 5, 2);
@@ -435,6 +721,13 @@ foreach (array('modulo1', 'modulo2', 'modulo3', 'contenido1', 'contenido2', 'con
 }
 
 /* ------------------------------------------------------------------ */
+/* Ficha de verificación: una por persona y programa (solo con clave)  */
+/* ------------------------------------------------------------------ */
+
+$rutaFichas = $RUTA_DOCROOT . '/assets/data/certificados.json';
+$nombreNorm = nombre_normalizado($pNombre);
+
+/* ------------------------------------------------------------------ */
 /* Reserva del código: lock y 409 antes de componer                    */
 /* ------------------------------------------------------------------ */
 
@@ -442,7 +735,6 @@ $dirSalida = $RUTA_DOCROOT . '/certificados';
 if (!is_dir($dirSalida)) {
     @mkdir($dirSalida, 0755, true);
 }
-$salida = $dirSalida . '/' . $pCodigo . '.pdf';
 
 // La comprobación y la publicación tienen que ser atómicas. Sin el lock, dos
 // peticiones con el mismo código pasaban las dos el is_file (aún no había
@@ -454,11 +746,76 @@ if (!$lock || !flock($lock, LOCK_EX)) {
     json_error(500, 'Error interno generando el certificado.');
 }
 
+// Emisión individual sin código: se calcula aquí, con el lock ya tomado, para
+// que dos peticiones simultáneas no elijan el mismo correlativo.
+if ($claveOk && $pCodigo === '') {
+    try {
+        $pCodigo = codigo_nuevo($rutaFichas, $dirSalida, $pNombre, $pPrograma, $pFecha, $pSufijo);
+    } catch (Throwable $e) {
+        error_log('[certificados] No se pudo calcular el codigo: ' . $e->getMessage());
+        json_error(500, 'Error interno generando el certificado.');
+    }
+}
+// $valores se armó antes de calcular el código automático: sin esta línea el
+// reverso salía con la casilla REGISTRO vacía aunque el nombre del PDF ya lo
+// llevara (el QR sí, porque se dibuja después).
+$valores['registro'] = $pCodigo;
+
+$sufijo = sufijo_codigo($pCodigo);
+$salida = $dirSalida . '/' . $pCodigo . '.pdf';
+
+$fichaDatos = array(
+    'codigo'             => $pCodigo,
+    'nombre'             => $pNombre,
+    'nombre_normalizado' => $nombreNorm,
+    'dni_original'       => $pDni,
+    'dni_normalizado'    => preg_replace('/\D+/', '', $pDni),
+    'programa'           => $pPrograma,
+    'fecha_inicio'       => $fechaIni,
+    'fecha_termino'      => $pFecha,
+    'horas'              => $pHoras,
+    'base'               => $RUTA_BASE_URL,
+);
+
+if ($claveOk) {
+    // Se comprueba antes de componer: sin esto, una segunda emisión de la misma
+    // persona crearía otro PDF con otro código que nunca entraría al JSON, y la
+    // página de verificación seguiría mostrando el anterior.
+    try {
+        $previa = ficha_de_persona(fichas_leer($rutaFichas), $nombreNorm, $pPrograma, $sufijo);
+    } catch (Throwable $e) {
+        error_log('[certificados] No se pudo leer el JSON de fichas: ' . $e->getMessage());
+        json_error(500, 'Error interno generando el certificado.');
+    }
+    if ($previa !== null && ($previa['codigo'] ?? '') !== $pCodigo) {
+        json_error(409, 'Ya existe un certificado de ' . $pNombre
+            . ' para este programa (codigo ' . ($previa['codigo'] ?? '') . ').');
+    }
+}
+
 // Un certificado ya emitido no se regenera. Sin esta guarda, cualquiera que
 // conozca un código (los códigos son públicos en certificados.json) podía
 // pedir el mismo código con otro nombre y pisar el PDF legítimo. Va antes de
 // componer para que un código existente no gaste TCPDF.
 if (is_file($salida)) {
+    if ($claveOk) {
+        // El PDF ya está: lo único que puede faltar es la ficha (un intento
+        // anterior murió entre la generación y el alta). No se regenera.
+        try {
+            $estado = fichas_agregar($rutaFichas, ficha_nueva($fichaDatos));
+        } catch (Throwable $e) {
+            $motivo = $e->getMessage();
+            error_log('[certificados] No se pudo registrar la ficha (' . $pCodigo . '): ' . $motivo);
+            if (strpos($motivo, 'duplicado:') === 0) {
+                json_error(409, 'Ya existe un certificado de esta persona para este programa (codigo '
+                    . substr($motivo, strlen('duplicado:')) . ').');
+            }
+            json_error(500, 'Error interno generando el certificado.');
+        }
+        flock($lock, LOCK_UN);
+        fclose($lock);
+        respuesta_ficha($estado, $pCodigo, $RUTA_BASE_URL);
+    }
     json_error(409, 'El certificado ya existe.');
 }
 
@@ -564,6 +921,24 @@ fclose($lock);
 if (!is_file($salida)) {
     error_log('[certificados] No se escribio el PDF final (codigo ' . $pCodigo . ')');
     json_error(500, 'Error interno generando el certificado.');
+}
+
+if ($claveOk) {
+    // Alta de la ficha DESPUÉS de publicar el PDF: si falla, la petición
+    // devuelve 500 y el reintento entra por la rama "el PDF ya existe", que
+    // solo agrega la ficha. Nunca queda un PDF huérfano ni una ficha sin PDF.
+    try {
+        $estado = fichas_agregar($rutaFichas, ficha_nueva($fichaDatos));
+    } catch (Throwable $e) {
+        $motivo = $e->getMessage();
+        error_log('[certificados] No se pudo registrar la ficha (' . $pCodigo . '): ' . $motivo);
+        if (strpos($motivo, 'duplicado:') === 0) {
+            json_error(409, 'Ya existe un certificado de esta persona para este programa (codigo '
+                . substr($motivo, strlen('duplicado:')) . ').');
+        }
+        json_error(500, 'Error interno generando el certificado.');
+    }
+    respuesta_ficha($estado, $pCodigo, $RUTA_BASE_URL);
 }
 
 header('Location: ' . $RUTA_BASE_URL . '/certificados/' . $pCodigo . '.pdf');

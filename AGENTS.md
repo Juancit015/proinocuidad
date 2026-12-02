@@ -190,6 +190,24 @@ correcta y el PDF adjunto (correo "Inscripción web — PRUEBA-TÉCNICA
 PHPMailer (N3, ignorar)"); voucher 6 MB → 422 con el mensaje del límite;
 sin voucher → 422 "El voucher es obligatorio".
 
+## Emisión individual de certificados (2026-12-02)
+
+El plugin del aula solo emite con el curso **terminado**. Para una tabla suelta
+(Excel/CSV) de un cliente hay un modo privilegiado en `generar-certificado.php`:
+mismos parámetros + `clave` (o cabecera `X-Clave`) y, si el programa no está en
+`$PROGRAMAS`, el sílabo en la petición (`modulo1..6` + `contenido1..6`). Con
+clave válida el código correlativo es automático, la ficha se registra en
+`assets/data/certificados.json` y responde JSON 200. **Sin clave el endpoint se
+comporta exactamente como antes** y no escribe nada.
+
+- Clave: `~/datos-formularios/credenciales-certificados.php` (`chmod 640`,
+  `<?php return '…';`). No va al repo ni a este archivo. Si no existe, el modo
+  está apagado.
+- Receta completa, parámetros y reglas de duplicado:
+  `docs/emision-individual-certificados.md`.
+- El agente del cliente **no puede** editar el generador ni el JSON: la emisión
+  se hace con la clave (una llamada por fila) o la hace Juan desde el server.
+
 ## Aula virtual (Moodle) — instalada 2026-10-25
 
 **Estado:** Moodle 4.5.15+ LTS (Build 20261021) instalado y en línea en
