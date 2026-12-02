@@ -108,3 +108,17 @@ de los dos últimos apellidos, sin partículas (`de`, `la`, `y`…).
 - No matricula ni crea usuarios en el aula.
 - No toca la cola del plugin (`local_certificados_cola`); los dos caminos son
   independientes.
+
+## Cuidado con el deploy
+
+`tools/publicar.sh` copia el `assets/` del repo al servidor: **un deploy
+sobrescribe `assets/data/certificados.json`** con la copia versionada. Las
+fichas emitidas en el server (con clave o por el plugin del aula) desaparecen de
+la verificación, aunque su PDF siga en `/certificados/`. Antes de publicar:
+
+```bash
+md5sum assets/data/certificados.json                      # repo
+# server: md5sum ~/proinocuidad.com/assets/data/certificados.json
+```
+
+Si difieren, bajar el del server y commitearlo antes de publicar.

@@ -207,6 +207,11 @@ comporta exactamente como antes** y no escribe nada.
   `docs/emision-individual-certificados.md`.
 - El agente del cliente **no puede** editar el generador ni el JSON: la emisión
   se hace con la clave (una llamada por fila) o la hace Juan desde el server.
+- **Un deploy pisa las fichas**: `tools/publicar.sh` copia el `assets/` del repo,
+  así que sobrescribe `certificados.json` con la copia versionada. Las altas
+  hechas en el server (con clave o por el plugin del aula) desaparecen de la
+  verificación aunque el PDF siga en disco. Antes de publicar, comparar el
+  `md5sum` de ambos lados y bajar el del server al repo si difieren.
 
 ## Aula virtual (Moodle) — instalada 2026-10-25
 
