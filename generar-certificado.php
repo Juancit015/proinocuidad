@@ -68,8 +68,8 @@ $QR_RECT = array('x' => 618, 'y' => 366, 'w' => 150, 'h' => 150);
 $CAMPOS = array(
     // Página 1 (certificado)
     'nombre'       => array('pag' => 1, 'rect' => array(230.0, 372.1, 765.0, 408.1), 'align' => 'C', 'style' => 'B', 'size' => 20,   'min' => 11,  'lh' => 1.25, 'color' => array(15, 15, 15)),
-    'programa'     => array('pag' => 1, 'rect' => array(170.0, 268.1, 840.0, 318.1), 'align' => 'C', 'style' => '',  'size' => 15,   'min' => 8,   'lh' => 1.35, 'color' => array(16, 20, 119)),
-    'parrafo'      => array('pag' => 1, 'rect' => array(205.0, 206.1, 835.0, 263.1), 'align' => 'C', 'style' => '',  'size' => 12,   'min' => 8,   'lh' => 1.32, 'color' => array(61, 61, 61)),
+    'programa'     => array('pag' => 1, 'rect' => array(170.0, 258.1, 840.0, 308.1), 'align' => 'C', 'style' => '',  'size' => 15,   'min' => 8,   'lh' => 1.35, 'color' => array(16, 20, 119)),
+    'parrafo'      => array('pag' => 1, 'rect' => array(205.0, 196.1, 835.0, 253.1), 'align' => 'C', 'style' => '',  'size' => 12,   'min' => 8,   'lh' => 1.32, 'color' => array(61, 61, 61)),
     'lugar_fecha'  => array('pag' => 1, 'rect' => array(560.0, 151.1, 805.0, 168.1), 'align' => 'R', 'style' => '',  'size' => 12,   'min' => 7,   'lh' => 1.15, 'color' => array(4, 4, 4)),
     // Página 2 (sílabo)
     'modulo1'      => array('pag' => 2, 'rect' => array(46.0,  404.1, 209.0, 454.1), 'align' => 'C', 'style' => '',  'size' => 11.5, 'min' => 7,   'lh' => 1.3,  'color' => array(0, 0, 0)),
