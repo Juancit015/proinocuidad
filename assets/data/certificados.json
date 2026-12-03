@@ -1493,5 +1493,31 @@
         "horas": "384",
         "estado": "VÁLIDO",
         "certificado_url": "https:\/\/proinocuidad.com\/certificados\/104-2026-11-JPP-SGCIA.pdf"
+    },
+    {
+        "codigo": "001-2026-12-CBPM",
+        "nombre": "Claudia Yanira Rubio Jimenez",
+        "nombre_normalizado": "claudia yanira rubio jimenez",
+        "dni_original": "45678905",
+        "dni_normalizado": "45678905",
+        "programa": "BUENAS PRÁCTICAS DE MANUFACTURA, PROGRAMAS PRERREQUISITO Y HACCP: IMPLEMENTACIÓN, VERIFICACIÓN Y AUDITORÍA",
+        "fecha_inicio": "2026-12-08",
+        "fecha_termino": "2026-12-10",
+        "horas": "40",
+        "estado": "VÁLIDO",
+        "certificado_url": "https:\/\/proinocuidad.com\/certificados\/001-2026-12-CBPM.pdf"
+    },
+    {
+        "codigo": "002-2026-12-CBPM",
+        "nombre": "Enrique Ordoñez Suarez",
+        "nombre_normalizado": "enrique ordonez suarez",
+        "dni_original": "78543571",
+        "dni_normalizado": "78543571",
+        "programa": "BUENAS PRÁCTICAS DE MANUFACTURA, PROGRAMAS PRERREQUISITO Y HACCP: IMPLEMENTACIÓN, VERIFICACIÓN Y AUDITORÍA",
+        "fecha_inicio": "2026-12-08",
+        "fecha_termino": "2026-12-10",
+        "horas": "40",
+        "estado": "VÁLIDO",
+        "certificado_url": "https:\/\/proinocuidad.com\/certificados\/002-2026-12-CBPM.pdf"
     }
 ]
